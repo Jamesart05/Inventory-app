@@ -1,17 +1,12 @@
 const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
+const { Pool } = require('pg');
 
-// Reuse a single PrismaClient instance across the app (and across hot
-// reloads in dev) to avoid exhausting Neon's connection limit.
-const globalForPrisma = globalThis;
+const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL;
 
-const prisma =
-  globalForPrisma.prisma ||
-  new PrismaClient({
-    log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-  });
+const pool = new Pool({ connectionString });
+const adapter = new PrismaPg(pool);
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForPrisma.prisma = prisma;
-}
+const prisma = new PrismaClient({ adapter });
 
 module.exports = prisma;

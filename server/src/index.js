@@ -10,6 +10,8 @@ const rateLimit = require('express-rate-limit');
 const authRoutes = require('./routes/auth.routes');
 const itemRoutes = require('./routes/item.routes');
 const movementRoutes = require('./routes/movement.routes');
+const saleRoutes = require('./routes/sale.routes');
+const purchaseRoutes = require('./routes/purchase.routes');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -39,6 +41,8 @@ app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/auth', authRoutes);
 app.use('/api/items', itemRoutes);
 app.use('/api/movements', movementRoutes);
+app.use('/api/sales', saleRoutes);
+app.use('/api/purchases', purchaseRoutes);
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use(errorHandler);

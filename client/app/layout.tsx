@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import '../styles/globals.css';
 import { AuthProvider } from '@/lib/auth-context';
 import SWRegister from '@/components/SWRegister';
+import SyncManager from '@/components/SyncManager';
 
 export const metadata: Metadata = {
   title: 'Inventory Manager',
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <AuthProvider>
           {children}
           <SWRegister />
+          <SyncManager />
         </AuthProvider>
       </body>
     </html>

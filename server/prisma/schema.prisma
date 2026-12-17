@@ -8,8 +8,6 @@ generator client {
 
 datasource db {
   provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
 }
 
 model User {
@@ -22,34 +20,40 @@ model User {
 
   items     Item[]
   movements Movement[]
+  sales     Sale[]
+  purchases Purchase[]
 
   @@map("users")
 }
 
 model Item {
-  id           String   @id @default(uuid())
-  name         String
-  description  String?
-  barcode      String?  @unique
-  sku          String?  @unique
-  category     String?
-  unit         String   @default("pcs")
-  quantity     Int      @default(0)
-  costPrice    Decimal  @default(0) @db.Decimal(12, 2)
-  sellingPrice Decimal  @default(0) @db.Decimal(12, 2)
-  reorderLevel Int      @default(0)
-  imageUrl     String?
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id            String   @id @default(uuid())
+  name          String
+  description   String?
+  barcode       String?  @unique
+  sku           String?  @unique
+  category      String?  // Acts as "style" or category
+  unit          String   @default("pcs")
+  quantity      Int      @default(0)
+  costPrice     Decimal  @default(0) @db.Decimal(12, 2)
+  retailPrice   Decimal  @default(0) @db.Decimal(12, 2)
+  wholesalePrice Decimal @default(0) @db.Decimal(12, 2)
+  reorderLevel  Int      @default(0)
+  imageUrl      String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   ownerId String
   owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
-  movements Movement[]
+  movements     Movement[]
+  saleItems     SaleItem[]
+  purchaseItems PurchaseItem[]
 
   @@index([ownerId])
   @@index([name])
+  @@index([category])
   @@map("items")
 }
 
@@ -76,4 +80,86 @@ model Movement {
   @@index([itemId])
   @@index([userId])
   @@map("movements")
+}
+
+// A single till sale, possibly made of several line items. `clientId` is
+// generated on the device (often while offline) and is the idempotency key:
+// if the same sale is synced twice (e.g. a retried request), the second
+// attempt returns the already-created record instead of double-selling.
+model Sale {
+  id               String   @id @default(uuid())
+  clientId         String   @unique
+  ownerId          String
+  owner            User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  customerName     String?
+  note             String?
+  priceType        String   @default("RETAIL") // "RETAIL" | "WHOLESALE" — informational; line prices are authoritative
+  subtotal         Decimal  @default(0) @db.Decimal(12, 2)
+  discountType     String   @default("AMOUNT") // "AMOUNT" | "PERCENT"
+  discountValue    Decimal  @default(0) @db.Decimal(12, 2)
+  total            Decimal  @default(0) @db.Decimal(12, 2)
+  hasStockConflict Boolean  @default(false) // true if any line sold more than was in stock
+  createdAt        DateTime @default(now())
+
+  items SaleItem[]
+
+  @@index([ownerId])
+  @@index([createdAt])
+  @@map("sales")
+}
+
+model SaleItem {
+  id        String   @id @default(uuid())
+  saleId    String
+  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  itemId    String
+  item      Item     @relation(fields: [itemId], references: [id])
+  name      String   // snapshot, so the receipt is stable even if the item is later renamed
+  unit      String
+  quantity  Int
+  unitPrice Decimal  @db.Decimal(12, 2)
+  lineTotal Decimal  @db.Decimal(12, 2)
+  shortBy   Int      @default(0) // > 0 if this line sold more than was in stock at sync time
+
+  @@index([saleId])
+  @@index([itemId])
+  @@map("sale_items")
+}
+
+// A stock-in purchase/restock, mirrors Sale.
+model Purchase {
+  id            String   @id @default(uuid())
+  clientId      String   @unique
+  ownerId       String
+  owner         User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  supplierName  String?
+  note          String?
+  subtotal      Decimal  @default(0) @db.Decimal(12, 2)
+  discountType  String   @default("AMOUNT")
+  discountValue Decimal  @default(0) @db.Decimal(12, 2)
+  total         Decimal  @default(0) @db.Decimal(12, 2)
+  createdAt     DateTime @default(now())
+
+  items PurchaseItem[]
+
+  @@index([ownerId])
+  @@index([createdAt])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id         String   @id @default(uuid())
+  purchaseId String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  itemId     String
+  item       Item     @relation(fields: [itemId], references: [id])
+  name       String
+  unit       String
+  quantity   Int
+  unitPrice  Decimal  @db.Decimal(12, 2)
+  lineTotal  Decimal  @db.Decimal(12, 2)
+
+  @@index([purchaseId])
+  @@index([itemId])
+  @@map("purchase_items")
 }

@@ -8,7 +8,7 @@ import BottomNav from '@/components/BottomNav';
 import { itemsApi, ImportResult, ApiError } from '@/lib/api';
 
 const TEMPLATE_CSV =
-  'name,barcode,sku,category,unit,quantity,costPrice,sellingPrice,reorderLevel,description\n' +
+  'name,barcode,sku,category,unit,quantity,costPrice,retailPrice, wholesalePrice,reorderLevel,description\n' +
   'Coca-Cola 50cl,5449000000996,,Drinks,pcs,100,400,500,20,\n' +
   'Peak Milk 400g,,PM-400,Dairy,pcs,50,4000,4500,10,\n';
 
@@ -56,8 +56,9 @@ function ImportInner() {
           <p className="meta">
             Upload a CSV or Excel (.xlsx) file with columns like <code>name</code>,{' '}
             <code>barcode</code>, <code>sku</code>, <code>category</code>, <code>unit</code>,{' '}
-            <code>quantity</code>, <code>costPrice</code>, <code>sellingPrice</code>,{' '}
-            <code>reorderLevel</code>, <code>description</code>. Only <code>name</code> is required.
+            <code>quantity</code>, <code>costPrice</code>, <code>retailPrice</code>,{' '}
+            <code>wholesalePrice</code>, <code>reorderLevel</code>, <code>description</code>. Only{' '}
+            <code>name</code> is required.
           </p>
           <button type="button" className="btn btn-secondary" onClick={downloadTemplate}>
             Download template CSV

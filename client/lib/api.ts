@@ -58,16 +58,17 @@ export const authApi = {
 export interface Item {
   id: string;
   name: string;
-  description?: string | null;
-  barcode?: string | null;
-  sku?: string | null;
-  category?: string | null;
+  description?: string;
+  barcode?: string;
+  sku?: string;
+  category?: string;
   unit: string;
   quantity: number;
-  costPrice: string | number;
-  sellingPrice: string | number;
+  costPrice: number | string;
+  retailPrice: number | string;
+  wholesalePrice: number | string;
   reorderLevel: number;
-  imageUrl?: string | null;
+  imageUrl?: string;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -82,7 +83,8 @@ export interface ItemInput {
   unit?: string;
   quantity?: number;
   costPrice?: number;
-  sellingPrice?: number;
+  retailPrice?: number;
+  wholesalePrice?: number;
   reorderLevel?: number;
   imageUrl?: string;
 }
@@ -151,8 +153,29 @@ export interface MovementInput {
   note?: string;
 }
 
+export interface MovementsSummary {
+  from: string;
+  to: string;
+  sales: { total: number; count: number };
+  purchases: { total: number; count: number };
+  adjustments: {
+    stockIn: { count: number; quantity: number };
+    stockOut: { count: number; quantity: number };
+  };
+}
+
 export const movementsApi = {
-  list: (params: { itemId?: string; type?: string; page?: number; pageSize?: number } = {}) => {
+  list: (
+    params: {
+      itemId?: string;
+      type?: string;
+      category?: 'sale' | 'purchase' | 'adjustment';
+      from?: string;
+      to?: string;
+      page?: number;
+      pageSize?: number;
+    } = {}
+  ) => {
     const search = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== '') search.set(k, String(v));
@@ -160,10 +183,114 @@ export const movementsApi = {
     const qs = search.toString();
     return request<{ movements: Movement[]; total: number }>(`/movements${qs ? `?${qs}` : ''}`);
   },
+  summary: (from: string, to: string) =>
+    request<MovementsSummary>(`/movements/summary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   create: (data: MovementInput) =>
     request<{ movement: Movement; item: Item }>('/movements', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
   remove: (id: string) => request<{ message: string }>(`/movements/${id}`, { method: 'DELETE' }),
+};
+
+// ---- Sales & Purchases ----
+export type DiscountType = 'AMOUNT' | 'PERCENT';
+
+export interface TxLineInput {
+  itemId: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface SaleLine extends TxLineInput {
+  id: string;
+  name: string;
+  unit: string;
+  lineTotal: number | string;
+  shortBy: number;
+}
+
+export interface Sale {
+  id: string;
+  clientId: string;
+  customerName?: string | null;
+  note?: string | null;
+  priceType: 'RETAIL' | 'WHOLESALE';
+  subtotal: number | string;
+  discountType: DiscountType;
+  discountValue: number | string;
+  total: number | string;
+  hasStockConflict: boolean;
+  createdAt: string;
+  items: SaleLine[];
+}
+
+export interface SaleInput {
+  clientId: string;
+  customerName?: string;
+  note?: string;
+  priceType?: 'RETAIL' | 'WHOLESALE';
+  discountType?: DiscountType;
+  discountValue?: number;
+  items: TxLineInput[];
+}
+
+export const salesApi = {
+  list: (params: { page?: number; pageSize?: number } = {}) => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined) search.set(k, String(v));
+    });
+    const qs = search.toString();
+    return request<{ sales: Sale[]; total: number }>(`/sales${qs ? `?${qs}` : ''}`);
+  },
+  get: (id: string) => request<{ sale: Sale }>(`/sales/${id}`),
+  create: (data: SaleInput) =>
+    request<{ sale: Sale; idempotent?: boolean }>('/sales', { method: 'POST', body: JSON.stringify(data) }),
+};
+
+export interface PurchaseLine extends TxLineInput {
+  id: string;
+  name: string;
+  unit: string;
+  lineTotal: number | string;
+}
+
+export interface Purchase {
+  id: string;
+  clientId: string;
+  supplierName?: string | null;
+  note?: string | null;
+  subtotal: number | string;
+  discountType: DiscountType;
+  discountValue: number | string;
+  total: number | string;
+  createdAt: string;
+  items: PurchaseLine[];
+}
+
+export interface PurchaseInput {
+  clientId: string;
+  supplierName?: string;
+  note?: string;
+  discountType?: DiscountType;
+  discountValue?: number;
+  items: TxLineInput[];
+}
+
+export const purchasesApi = {
+  list: (params: { page?: number; pageSize?: number } = {}) => {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined) search.set(k, String(v));
+    });
+    const qs = search.toString();
+    return request<{ purchases: Purchase[]; total: number }>(`/purchases${qs ? `?${qs}` : ''}`);
+  },
+  get: (id: string) => request<{ purchase: Purchase }>(`/purchases/${id}`),
+  create: (data: PurchaseInput) =>
+    request<{ purchase: Purchase; idempotent?: boolean }>('/purchases', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 };

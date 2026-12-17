@@ -1,11 +1,31 @@
 const prisma = require('../lib/prisma');
 
-// List movements for the logged-in user, optionally filtered by item.
+function round2(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+// List movements for the logged-in user, optionally filtered by item, type,
+// a date range, or category (sale / purchase / adjustment — derived from the
+// movement's `reference`, since sale/purchase movements are tagged
+// "SALE:<id>" / "PURCHASE:<id>" by the sale/purchase controllers).
 async function listMovements(req, res) {
-  const { itemId, type, page = 1, pageSize = 20 } = req.query;
+  const { itemId, type, category, from, to, page = 1, pageSize = 20 } = req.query;
   const where = { userId: req.user.id };
   if (itemId) where.itemId = itemId;
   if (type) where.type = type;
+  if (from || to) {
+    where.createdAt = {};
+    if (from) where.createdAt.gte = new Date(from);
+    if (to) where.createdAt.lte = new Date(to);
+  }
+  if (category === 'sale') where.reference = { startsWith: 'SALE:' };
+  else if (category === 'purchase') where.reference = { startsWith: 'PURCHASE:' };
+  else if (category === 'adjustment') {
+    where.AND = [
+      { OR: [{ reference: null }, { NOT: { reference: { startsWith: 'SALE:' } } }] },
+      { OR: [{ reference: null }, { NOT: { reference: { startsWith: 'PURCHASE:' } } }] },
+    ];
+  }
 
   const take = Math.min(Number(pageSize) || 20, 100);
   const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
@@ -22,6 +42,71 @@ async function listMovements(req, res) {
   ]);
 
   res.json({ movements, total, page: Number(page), pageSize: take });
+}
+
+// Totals for a date range: how much was sold and bought (in money, from the
+// Sale/Purchase records themselves so discounts are accounted for), plus a
+// count of manual stock adjustments in and out. Used by the Movements page's
+// day/week/month/year summary.
+async function getMovementsSummary(req, res) {
+  const { from, to } = req.query;
+  if (!from || !to) {
+    return res.status(400).json({ error: 'from and to query params are required (ISO date strings)' });
+  }
+  const fromDate = new Date(from);
+  const toDate = new Date(to);
+  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+    return res.status(400).json({ error: 'from and to must be valid dates' });
+  }
+
+  const ownerId = req.user.id;
+  const dateFilter = { gte: fromDate, lte: toDate };
+
+  const [salesAgg, purchasesAgg, adjustments] = await Promise.all([
+    prisma.sale.aggregate({
+      where: { ownerId, createdAt: dateFilter },
+      _sum: { total: true },
+      _count: true,
+    }),
+    prisma.purchase.aggregate({
+      where: { ownerId, createdAt: dateFilter },
+      _sum: { total: true },
+      _count: true,
+    }),
+    prisma.movement.findMany({
+      where: {
+        userId: ownerId,
+        createdAt: dateFilter,
+        AND: [
+          { OR: [{ reference: null }, { NOT: { reference: { startsWith: 'SALE:' } } }] },
+          { OR: [{ reference: null }, { NOT: { reference: { startsWith: 'PURCHASE:' } } }] },
+        ],
+      },
+      select: { type: true, quantity: true },
+    }),
+  ]);
+
+  let stockInCount = 0, stockInQty = 0, stockOutCount = 0, stockOutQty = 0;
+  for (const m of adjustments) {
+    if (m.type === 'STOCK_IN') {
+      stockInCount += 1;
+      stockInQty += m.quantity;
+    } else {
+      stockOutCount += 1;
+      stockOutQty += m.quantity;
+    }
+  }
+
+  res.json({
+    from: fromDate.toISOString(),
+    to: toDate.toISOString(),
+    sales: { total: round2(salesAgg._sum.total || 0), count: salesAgg._count },
+    purchases: { total: round2(purchasesAgg._sum.total || 0), count: purchasesAgg._count },
+    adjustments: {
+      stockIn: { count: stockInCount, quantity: stockInQty },
+      stockOut: { count: stockOutCount, quantity: stockOutQty },
+    },
+  });
 }
 
 // Record a stock movement (STOCK_IN or STOCK_OUT) and atomically adjust the
@@ -89,4 +174,4 @@ async function deleteMovement(req, res) {
   res.json({ message: 'Movement deleted and stock adjusted' });
 }
 
-module.exports = { listMovements, createMovement, deleteMovement };
+module.exports = { listMovements, getMovementsSummary, createMovement, deleteMovement };

@@ -5,9 +5,10 @@ import { usePathname } from 'next/navigation';
 
 const tabs = [
   { href: '/items', label: 'Items', icon: '📦' },
-  { href: '/search', label: 'Scan/Search', icon: '🔍' },
-  { href: '/items/new', label: 'Add', icon: '➕' },
+  { href: '/sales', label: 'Sell', icon: '🛒' },
+  { href: '/purchases', label: 'Buy', icon: '📥' },
   { href: '/movements', label: 'Movements', icon: '↕️' },
+  { href: '/more', label: 'More', icon: '☰' },
 ];
 
 export default function BottomNav() {
@@ -16,7 +17,11 @@ export default function BottomNav() {
   return (
     <nav className="bottom-nav">
       {tabs.map((tab) => (
-        <Link key={tab.href} href={tab.href} className={pathname === tab.href ? 'active' : ''}>
+        <Link
+          key={tab.href}
+          href={tab.href}
+          className={pathname === tab.href || pathname?.startsWith(tab.href + '/') ? 'active' : ''}
+        >
           <span aria-hidden>{tab.icon}</span>
           <span>{tab.label}</span>
         </Link>

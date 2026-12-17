@@ -1,9 +1,7 @@
 const XLSX = require('xlsx');
 const prisma = require('../lib/prisma');
 
-// Maps flexible column headers (from a mom-friendly spreadsheet) to our
-// internal field names. Keys are normalized: lowercased, spaces/underscores
-// stripped.
+// Maps flexible column headers to our internal field names.
 const HEADER_MAP = {
   name: 'name',
   productname: 'name',
@@ -20,12 +18,23 @@ const HEADER_MAP = {
   openingquantity: 'quantity',
   initialquantity: 'quantity',
   stock: 'quantity',
+
+  // Cost variations
   costprice: 'costPrice',
   cost: 'costPrice',
+  unitcost: 'costPrice',     // <-- Added this so "unit cost" works automatically!
   buyingprice: 'costPrice',
-  sellingprice: 'sellingPrice',
-  price: 'sellingPrice',
-  sellprice: 'sellingPrice',
+
+  // Retail variations (Removed generic 'price' to prevent conflicts)
+  retailprice: 'retailPrice',
+  retail: 'retailPrice',
+  sellingprice: 'retailPrice',
+  sellprice: 'retailPrice',
+
+  // Wholesale variations
+  wholesaleprice: 'wholesalePrice',
+  wholesale: 'wholesalePrice',
+
   reorderlevel: 'reorderLevel',
   reorder: 'reorderLevel',
   minstock: 'reorderLevel',
@@ -83,13 +92,13 @@ async function importItems(req, res) {
   }
 
   const ownerId = req.user.id;
-  const errors = []; // { row, reason }
-  const validRows = []; // normalized + ready to insert
-  const seenBarcodes = new Map(); // barcode -> row number (dedupe within file)
+  const errors = [];
+  const validRows = [];
+  const seenBarcodes = new Map();
   const seenSkus = new Map();
 
   rawRows.forEach((rawRow, idx) => {
-    const rowNumber = idx + 2; // header is row 1
+    const rowNumber = idx + 2;
     const row = normalizeRow(rawRow);
 
     const name = cleanText(row.name);
@@ -118,10 +127,11 @@ async function importItems(req, res) {
 
     const quantity = toNumber(row.quantity, 0);
     const costPrice = toNumber(row.costPrice, 0);
-    const sellingPrice = toNumber(row.sellingPrice, 0);
+    const retailPrice = toNumber(row.retailPrice, 0);
+    const wholesalePrice = toNumber(row.wholesalePrice, 0);
     const reorderLevel = toNumber(row.reorderLevel, 0);
 
-    if ([quantity, costPrice, sellingPrice, reorderLevel].some((n) => Number.isNaN(n))) {
+    if ([quantity, costPrice, retailPrice, wholesalePrice, reorderLevel].some((n) => Number.isNaN(n))) {
       errors.push({ row: rowNumber, reason: 'Quantity/price/reorder level must be numbers' });
       return;
     }
@@ -140,12 +150,12 @@ async function importItems(req, res) {
       unit: cleanText(row.unit) || 'pcs',
       quantity,
       costPrice,
-      sellingPrice,
+      retailPrice,
+      wholesalePrice,
       reorderLevel,
     });
   });
 
-  // Check remaining candidates against what's already in the database.
   if (validRows.length > 0) {
     const barcodesToCheck = validRows.map((r) => r.barcode).filter(Boolean);
     const skusToCheck = validRows.map((r) => r.sku).filter(Boolean);
@@ -177,31 +187,45 @@ async function importItems(req, res) {
     return res.status(200).json({ imported: 0, total: rawRows.length, errors });
   }
 
-  // Import everything valid in one transaction: create each item, and if it
-  // has an opening quantity, record an audit-trail STOCK_IN movement for it
-  // rather than just materializing a number.
-  const createdItems = await prisma.$transaction(async (tx) => {
-    const created = [];
-    for (const r of validRows) {
-      const item = await tx.item.create({
-        data: {
-          name: r.name,
-          description: r.description,
-          barcode: r.barcode,
-          sku: r.sku,
-          category: r.category,
-          unit: r.unit,
-          quantity: r.quantity,
-          costPrice: r.costPrice,
-          sellingPrice: r.sellingPrice,
-          reorderLevel: r.reorderLevel,
-          ownerId,
-        },
-      });
+  const CHUNK_SIZE = 25;
+  const createdItems = [];
 
-      if (r.quantity > 0) {
-        await tx.movement.create({
+  for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+    const chunk = validRows.slice(i, i + CHUNK_SIZE);
+
+    const results = await Promise.allSettled(
+      chunk.map((r) =>
+        prisma.item.create({
           data: {
+            name: r.name,
+            description: r.description,
+            barcode: r.barcode,
+            sku: r.sku,
+            category: r.category,
+            unit: r.unit,
+            quantity: r.quantity,
+            costPrice: r.costPrice,
+            retailPrice: r.retailPrice,
+            wholesalePrice: r.wholesalePrice,
+            reorderLevel: r.reorderLevel,
+            ownerId,
+          },
+        }).then((item) => ({ item, row: r }))
+      )
+    );
+
+    const movementsData = [];
+
+    for (let j = 0; j < results.length; j++) {
+      const result = results[j];
+      const r = chunk[j];
+
+      if (result.status === 'fulfilled') {
+        const { item } = result.value;
+        createdItems.push(item);
+
+        if (r.quantity > 0) {
+          movementsData.push({
             itemId: item.id,
             userId: ownerId,
             type: 'STOCK_IN',
@@ -209,14 +233,17 @@ async function importItems(req, res) {
             unitPrice: r.costPrice,
             reference: 'BULK_IMPORT',
             note: 'Initial stock (bulk import)',
-          },
-        });
+          });
+        }
+      } else {
+        errors.push({ row: r.rowNumber, reason: `Failed to create item: ${result.reason.message}` });
       }
-
-      created.push(item);
     }
-    return created;
-  });
+
+    if (movementsData.length > 0) {
+      await prisma.movement.createMany({ data: movementsData });
+    }
+  }
 
   res.status(201).json({
     imported: createdItems.length,
