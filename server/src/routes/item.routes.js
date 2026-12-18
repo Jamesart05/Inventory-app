@@ -8,9 +8,6 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 
 const router = express.Router();
 
-const itemController = require('../controllers/item.controller');
-console.log('ITEM CONTROLLER LOADED:', itemController);
-
 router.use(requireAuth);
 
 router.get('/', itemController.listItems);
